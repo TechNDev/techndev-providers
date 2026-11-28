@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-amazon_sp  catalog.py  v1.2.0
+amazon_sp  catalog.py  v1.5.0
 ================================
 EAN / ASIN -> Produktdaten via Amazon CatalogItems API v2022-04-01.
 
@@ -15,6 +15,12 @@ Amazon indiziert Bundles/Multipacks je nach Produkt nur unter einem dieser Typen
 
 CHANGELOG
 ---------
+v1.5.0  (2026-11-28)
+  - search_by_asin(): EAN aus den identifiers uebernehmen statt immer ''. Artikel, die
+    nur per ASIN geholt wurden, standen ohne EAN in der DB -> kein Lieferantenabgleich.
+  - _ean_from_identifiers(): GTIN-14 mit fuehrender 0 -> 13-stellige EAN (wie
+    _match_ean_in_chunk), EAN vor GTIN vor UPC.
+
 v1.4.0  (2026-06-01)
   - search_catalog(keywords=, brand=): generische Stichwort-/Marken-Suche.
     keywords ODER brand Pflicht; brandNames nur als Filter wenn brand gesetzt.
@@ -59,7 +65,7 @@ from ._helpers import (
     collect_amazon_images, _to_cm, _to_kg,
 )
 
-__version__ = "1.0.0"
+__version__ = "1.5.0"
 
 # Attribute-Labels fuer Features (SP-API-Key -> Deutsch)
 _ATTR_LABELS: dict[str, str] = {
@@ -346,7 +352,7 @@ def search_by_asin(
     if not item:
         return CatalogResult(asin=asin, error='Leere API-Antwort')
 
-    return _parse_item(item, ean='', mktpl_id=mktpl_id)
+    return _parse_item(item, ean=_ean_from_identifiers(item, mktpl_id), mktpl_id=mktpl_id)
 
 
 @_retry
@@ -460,16 +466,23 @@ def search_by_brand(
 
 
 def _ean_from_identifiers(item: dict, mktpl_id: str) -> str:
-    """Extrahiert eine EAN/GTIN/UPC aus den CatalogItem-identifiers (oder '')."""
-    ident_sets = item.get('identifiers') or []
-    for ident_set in ident_sets:
+    """Extrahiert eine EAN/GTIN/UPC aus den CatalogItem-identifiers (oder '').
+
+    Vorrang EAN > GTIN > UPC; GTIN-14 mit fuehrender 0 wird zur 13-stelligen EAN.
+    """
+    gefunden: dict[str, str] = {}
+    for ident_set in item.get('identifiers') or []:
         if ident_set.get('marketplaceId') and ident_set.get('marketplaceId') != mktpl_id:
             continue
         for ident in ident_set.get('identifiers', []) or []:
-            if ident.get('identifierType') in ('EAN', 'GTIN', 'UPC'):
-                val = str(ident.get('identifier', '')).strip()
-                if val:
-                    return val
+            typ = ident.get('identifierType')
+            val = str(ident.get('identifier', '')).strip()
+            if typ in ('EAN', 'GTIN', 'UPC') and val and typ not in gefunden:
+                gefunden[typ] = val
+    for typ in ('EAN', 'GTIN', 'UPC'):
+        val = gefunden.get(typ, '')
+        if val:
+            return val[1:] if len(val) == 14 and val.startswith('0') else val
     return ''
 
 

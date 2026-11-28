@@ -1,5 +1,5 @@
 """
-amazon_sp  v1.10.0
+amazon_sp  v1.10.1
 ==================
 Amazon Selling Partner API Provider fuer TechNDev Tools.
 Gemeinsame Bibliothek fuer EAN2JTL und amz-einkauf.
@@ -49,7 +49,7 @@ from ._credentials import configure, get_credentials
 from ._helpers     import (get_marketplace, get_marketplace_id, get_vat,
                            get_currency, is_eur_market)
 
-__version__ = "1.10.0"
+__version__ = "1.10.1"
 
 __all__ = [
     # Credential-Management

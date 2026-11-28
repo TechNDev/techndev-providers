@@ -81,3 +81,34 @@ def test_classifications_prefers_matching_marketplace():
     ])
     res = _parse_item(item, "4000000000000", DE)
     assert res.category == "Spielzeug & Spiele"
+
+
+# ── EAN bei ASIN-Suche (v1.5.0) ─────────────────────────────────────────────
+
+def test_ean_from_identifiers_prefers_ean_and_strips_gtin14():
+    from amazon_sp.catalog import _ean_from_identifiers
+    item = {"identifiers": [{"marketplaceId": DE, "identifiers": [
+        {"identifierType": "UPC", "identifier": "012345678905"},
+        {"identifierType": "EAN", "identifier": "5702016913767"}]}]}
+    assert _ean_from_identifiers(item, DE) == "5702016913767"
+    assert _ean_from_identifiers(_ident_item("05702016913767", "GTIN"), DE) == "5702016913767"
+    assert _ean_from_identifiers(_ident_item("5702016913767", mkt="OTHER"), DE) == ""
+
+
+def test_search_by_asin_keeps_ean(monkeypatch):
+    import amazon_sp.catalog as cat
+
+    class _Resp:
+        payload = {"asin": "B08G4KJGG3",
+                   "summaries": [{"marketplaceId": DE, "itemName": "Blumenstrauss", "brand": "LEGO"}],
+                   **_ident_item("5702016913767")}
+
+    class _Api:
+        def __init__(self, **kw): pass
+        def get_catalog_item(self, **kw): return _Resp()
+
+    monkeypatch.setattr(cat, "CatalogItemsV20220401", _Api)
+    monkeypatch.setattr(cat, "get_credentials", lambda c: {})
+    monkeypatch.setattr(cat.catalog_limiter, "wait", lambda: None)
+    r = cat.search_by_asin("B08G4KJGG3")
+    assert r.asin == "B08G4KJGG3" and r.ean == "5702016913767"
