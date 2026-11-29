@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-pipelines.arbitrage  v0.11.0
+pipelines.arbitrage  v0.11.1
 ============================
 Gemeinsamer Arbitrage-Flow: EAN/ASIN + Einkaufspreis → Amazon-Angebot (SP-API) +
 eBay-Markt → Profitabilitaet je Plattform (reseller_profitability).
@@ -32,6 +32,10 @@ Import-Pattern (Consumer mit Git-Submodul providers/ + profitability/):
 
 CHANGELOG
 ---------
+v0.11.1  (2026-11-29)
+  - ebay_snapshot enthaelt sold_error (Fehler des Sold-Abrufs, z. B. "Scraper HTTP 403").
+    Vorher sah der Consumer nur count=0 und speicherte "0 verkauft".
+
 v0.11.0  (2026-07-06)
   - eBay-Marktpreis nur noch aus VERKAUFTEN Angeboten (sold.best_price). Der
     bisherige Fallback auf active.best_price (Median aktiver Angebots-/Wunschpreise)
@@ -145,7 +149,7 @@ try:
 except Exception:                                                            # noqa: BLE001
     _calc_shipping = None
 
-__version__ = "0.11.0"
+__version__ = "0.11.1"
 
 
 def _ebay_shipping_for(res, fallback: float) -> float:
@@ -493,6 +497,10 @@ def evaluate_arbitrage(
                     'active_total':      active.total,
                     'active_median':     active.median_price,   # nur Referenz, NICHT Marge
                     'sell_through_rate': snap.sell_through_rate,
+                    # Scraper-/API-Fehler des Sold-Abrufs (z. B. "Scraper HTTP 403").
+                    # Ohne das Feld sah der Consumer nur count=0 und speicherte
+                    # "0 verkauft" -> echte Altwerte ueberschrieben, Ausfall unsichtbar.
+                    'sold_error':        sold.error,
                 }
                 if not snap.ok():
                     res.errors.append(
