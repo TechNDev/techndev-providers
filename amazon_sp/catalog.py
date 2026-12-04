@@ -15,6 +15,12 @@ Amazon indiziert Bundles/Multipacks je nach Produkt nur unter einem dieser Typen
 
 CHANGELOG
 ---------
+v1.6.0  (2026-12-04)
+  - search_by_eans(not_found=set): fuellt die EANs, die nach EAN/GTIN/UPC
+    sicher NICHT im Katalog sind (alle Abfragen ohne Fehler). Aufrufer koennen
+    den Einzel-Fallback fuer diese EANs sparen (Massenlaeufe: ~60 % der
+    Beauty-EANs fehlen bei Amazon DE).
+
 v1.5.0  (2026-11-28)
   - search_by_asin(): EAN aus den identifiers uebernehmen statt immer ''. Artikel, die
     nur per ASIN geholt wurden, standen ohne EAN in der DB -> kein Lieferantenabgleich.
@@ -65,7 +71,7 @@ from ._helpers import (
     collect_amazon_images, _to_cm, _to_kg,
 )
 
-__version__ = "1.5.0"
+__version__ = "1.6.0"
 
 # Attribute-Labels fuer Features (SP-API-Key -> Deutsch)
 _ATTR_LABELS: dict[str, str] = {
@@ -249,6 +255,7 @@ def search_by_eans(
     credentials: Optional[dict] = None,
     marketplace: str = 'DE',
     batch_size: int = 20,
+    not_found: Optional[set] = None,
 ) -> dict:
     """
     Batch-Variante von search_by_ean: bis zu 20 EANs (SP-API-Limit) pro
@@ -257,6 +264,10 @@ def search_by_eans(
     im Einzelpfad) — fuer Massen-Refresh ausreichend. Pro Chunk ein kurzer Retry bei 429.
 
     ~20x weniger Catalog-Calls als search_by_ean je Produkt einzeln.
+
+    not_found (optional): wird um die EANs ergaenzt, die in ALLEN drei Abfragen
+    (EAN/GTIN/UPC) ohne Fehler nicht gefunden wurden. Scheitert eine Abfrage
+    (Fehler/429), landet ihr Chunk NICHT darin — dort bleibt der Einzel-Fallback.
     """
     credentials = get_credentials(credentials)
     mktpl    = get_marketplace(marketplace)
@@ -285,11 +296,12 @@ def search_by_eans(
                 if ('429' in str(exc) or 'throttl' in str(exc).lower()) and attempt < 2:
                     time.sleep(2 ** attempt * 2)
                     continue
-                return []
-        return []
+                return None                                # Fehler != "nicht gefunden"
+        return None
 
     for start in range(0, len(clean), bs):
         remaining = set(clean[start:start + bs])
+        query_failed = False
         # EAN -> GTIN-14 (fuehrende '0') -> UPC, jeweils nur fuer noch offene EANs
         # (gleiche Fallback-Kette wie der Einzelpfad, aber gebuendelt).
         for id_type in ('EAN', 'GTIN', 'UPC'):
@@ -300,11 +312,17 @@ def search_by_eans(
                 qvals = [('0' + e if len(e) == 13 else e) for e in remaining]
             else:
                 qvals = list(remaining)
-            for item in _query(','.join(qvals), id_type):
+            items = _query(','.join(qvals), id_type)
+            if items is None:
+                query_failed = True
+                items = []
+            for item in items:
                 matched = _match_ean_in_chunk(item, mktpl_id, chunk_set)
                 if matched and matched in remaining:
                     out[matched] = _parse_item(item, ean=matched, mktpl_id=mktpl_id)
                     remaining.discard(matched)
+        if not_found is not None and not query_failed:
+            not_found.update(remaining)
     return out
 
 
