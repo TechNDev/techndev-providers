@@ -1,19 +1,28 @@
 #!/usr/bin/env python3
 """
-amazon_sp  _rate.py  v1.0.0
+amazon_sp  _rate.py  v1.1.0
 =============================
 Rate-Limiter und Retry-Decorator fuer Amazon SP-API-Aufrufe.
 Intern — nicht direkt importieren; oeffentliche Exporte via amazon_sp/__init__.py.
 
 Rate-Limits Amazon SP-API (konservative Werte fuer DE):
   CatalogItems:                   2 req/s, Burst 2  -> 0,6 s Mindestabstand
-  ProductsV0 / Fees / Restrict:  ~0,5 req/s         -> 2,2 s Mindestabstand
+  ProductsV0 / Fees:             ~0,5 req/s         -> 2,2 s Mindestabstand
+  ListingsRestrictions:           5 req/s, Burst 10 -> 0,25 s Mindestabstand
+
+CHANGELOG
+---------
+v1.1.0  (2026-12-04)
+  - restrictions_limiter: eigener Limiter fuer getListingsRestrictions (5 req/s),
+    vorher teilte die Pruefung den 2,2-s-Pricing-Limiter (Engpass in Massenlaeufen).
+v1.0.0
+  - Initiales Release.
 """
 import functools
 import threading
 import time
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 
 class RateLimiter:
@@ -56,6 +65,8 @@ def _retry(func):
 # Modul-weite Instanzen — von catalog.py, pricing.py, fees.py, restrictions.py genutzt
 catalog_limiter = RateLimiter(min_interval_s=0.6)
 pricing_limiter = RateLimiter(min_interval_s=2.2)
+# getListingsRestrictions: 5 req/s, Burst 10 (eigenes Kontingent, nicht Pricing).
+restrictions_limiter = RateLimiter(min_interval_s=0.25)
 # getItemOffersBatch hat ein STRENGERES Limit als der Einzel-Call: 0,1 Req/s
 # (Burst 1) -> 1 Batch-Call/10 s. Pro Call aber bis 20 ASINs => ~2 ASIN/s
 # (4x Durchsatz + ~20x weniger HTTP-Calls vs. Einzel-getItemOffers).
