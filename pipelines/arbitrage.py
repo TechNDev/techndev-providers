@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-pipelines.arbitrage  v0.12.0
+pipelines.arbitrage  v0.12.1
 ============================
 Gemeinsamer Arbitrage-Flow: EAN/ASIN + Einkaufspreis → Amazon-Angebot (SP-API) +
 eBay-Markt → Profitabilitaet je Plattform (reseller_profitability).
@@ -32,6 +32,12 @@ Import-Pattern (Consumer mit Git-Submodul providers/ + profitability/):
 
 CHANGELOG
 ---------
+v0.12.1  (2026-12-04)
+  - Katalog-EAN ins Ergebnis: bei Aufruf nur mit ASIN (Chrome-Erweiterung auf einer
+    Amazon-Seite) blieb res.ean leer, obwohl search_by_asin() die EAN aus den
+    identifiers liefert -> Produkt ohne EAN in der DB, kein Lieferanten-/idealo-
+    Abgleich. Jetzt res.ean = cat.ean, wenn keine EAN uebergeben wurde.
+
 v0.12.0  (2026-12-01)  [Login-Gate-PR vom 2026-08-03, auf v0.11.1 gesetzt]
   - eBay-Fehler werden je Seite gemeldet. Bisher haing die Fehlermeldung an
     snap.ok(), und das ist True, sobald EINE Seite klappt. Seit dem eBay-Login-
@@ -159,7 +165,7 @@ try:
 except Exception:                                                            # noqa: BLE001
     _calc_shipping = None
 
-__version__ = "0.12.0"
+__version__ = "0.12.1"
 
 
 def _ebay_shipping_for(res, fallback: float) -> float:
@@ -325,6 +331,8 @@ def evaluate_arbitrage(
             res.errors.append(f"catalog: {cat.error}")
         if cat.asin:
             res.asin = asin = cat.asin
+        if not res.ean and (getattr(cat, 'ean', '') or '').strip():
+            res.ean = cat.ean.strip()                       # nur-ASIN-Aufruf: EAN aus dem Katalog
         res.title        = cat.title
         res.category     = category = cat.category
         res.image        = cat.main_image
