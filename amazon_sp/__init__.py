@@ -38,7 +38,7 @@ Import-Pattern (Git-Submodul unter providers/)
   from amazon_sp import search_by_ean, CatalogResult
 """
 from .catalog      import CatalogResult, search_by_ean, search_by_asin, search_by_brand, search_catalog
-from .pricing      import OffersResult, get_offers, get_offers_batch, get_item_price
+from .pricing      import OffersResult, get_offers, get_offers_batch, get_item_price, get_competitive_prices
 from .fees         import estimate_fba_fees, get_fees_breakdown, get_last_fee_error
 from .restrictions import check_restrictions
 from .reports      import (
@@ -66,6 +66,7 @@ __all__ = [
     # Preise & Angebote
     'get_offers',
     'get_offers_batch',
+    'get_competitive_prices',
     'get_item_price',
     # Gebuehren
     'estimate_fba_fees',
