@@ -32,6 +32,18 @@ Import-Pattern (Consumer mit Git-Submodul providers/ + profitability/):
 
 CHANGELOG
 ---------
+v0.14.0  (2026-12-05)
+  - prefetched_fees[asin] = {'fehler': status, 'price': p}: hat der Gebuehren-
+    Sammelabruf fuer genau diesen Preis abgelehnt, entfallen die beiden Einzel-
+    abrufe (get_fees_breakdown + estimate_fba_fees), die sonst genauso scheitern.
+
+v0.13.0  (2026-12-04)
+  - Optionaler Parameter gating (lookup/record): Aufrufer koennen das Gating-
+    Ergebnis z. B. je Marke merken und den Einzel-Call fuer Artikel ohne Marge
+    sparen (getListingsRestrictions kennt keine Sammelabfrage). lookup bekommt
+    die Grobmarge (VK netto - Gebuehren inkl. Nebenkosten - EK); None = echt
+    pruefen. Ohne gating unveraendert.
+
 v0.12.1  (2026-12-04)
   - Katalog-EAN ins Ergebnis: bei Aufruf nur mit ASIN (Chrome-Erweiterung auf einer
     Amazon-Seite) blieb res.ean leer, obwohl search_by_asin() die EAN aus den
@@ -165,7 +177,7 @@ try:
 except Exception:                                                            # noqa: BLE001
     _calc_shipping = None
 
-__version__ = "0.12.1"
+__version__ = "0.14.0"
 
 
 def _ebay_shipping_for(res, fallback: float) -> float:
@@ -271,6 +283,7 @@ def evaluate_arbitrage(
     prefetched_fees:    Optional[dict] = None,
     prefetched_offers:  Optional[dict] = None,
     ebay_min_sold_count: int = 0,
+    gating:             Optional[object] = None,
 ) -> ArbitrageResult:
     """
     Bewertet den Wiederverkauf eines Produkts auf Amazon (FBA) und eBay.
@@ -293,6 +306,10 @@ def evaluate_arbitrage(
     fx_to_eur:           Wechselkurse {Waehrung: EUR-Wert je 1 Einheit}, z.B.
                          {'GBP': 1.1538}. EUR braucht keinen Eintrag. Fehlt ein
                          benoetigter Kurs, wird der Markt ohne Profit gelistet.
+
+    gating:              optional (Massenlaeufe): lookup(asin, brand, grobmarge) ->
+                         True/False/None + record(asin, brand, ergebnis). Liefert
+                         lookup einen Wert, entfaellt der getListingsRestrictions-Call.
 
     Rueckgabe: ArbitrageResult.
     """
@@ -390,8 +407,15 @@ def evaluate_arbitrage(
                 # sonst Live-Fallback (Referral skaliert mit dem Preis). Nebenkosten
                 # (Storage/Prep/Inbound) = get_fees_breakdown-Defaults 0,15+0,50+1,00.
                 _pf = (prefetched_fees or {}).get(asin)
-                if (_pf and _pf.get('total') is not None and _pf.get('price') is not None
-                        and abs(float(_pf['price']) - buy_box) < 0.01):
+                _pf_gleich = (_pf is not None and _pf.get('price') is not None
+                              and abs(float(_pf['price']) - buy_box) < 0.01)
+                if _pf_gleich and _pf.get('fehler'):
+                    # Sammelabruf hat fuer genau diesen Preis schon abgelehnt (z. B.
+                    # ClientError bei nicht FBA-faehigen ASINs) -> die Einzelabrufe
+                    # scheitern genauso und kosten nur Pricing-Kontingent.
+                    breakdown = None
+                    res.errors.append(f"fees: Amazon lehnt Gebuehrenschaetzung ab ({_pf['fehler']})")
+                elif _pf_gleich and _pf.get('total') is not None:
                     _amz_total = round(float(_pf['total']), 2)
                     breakdown = {
                         'referral_fee': round(float(_pf.get('referral_fee', 0.0)), 2),
@@ -417,7 +441,7 @@ def evaluate_arbitrage(
                     estimated_payout = round(buy_box - amazon_fees_net * (1 + mwst_rate), 2)
                     if vk_netto > 0 and referral_fee > 0:
                         referral_pct = round(referral_fee / vk_netto, 4)
-                else:
+                elif not (_pf_gleich and _pf.get('fehler')):
                     fee_err = get_last_fee_error()
                     if fee_err:
                         res.errors.append(f"fees_breakdown: {fee_err}")
@@ -430,9 +454,24 @@ def evaluate_arbitrage(
                         res.errors.append(f"fees: {err or 'keine Gebührenschätzung'}")
 
             # Verkaufserlaubnis (nur wenn seller_id konfiguriert).
+            # gating (optional, Massenlaeufe): Objekt mit lookup(asin, brand, grobmarge)
+            # -> True/False (Ergebnis uebernehmen) oder None (echt pruefen) und
+            # record(asin, brand, ergebnis). Ohne gating: immer echte Pruefung.
             selling_allowed = None
             if seller_id:
-                selling_allowed = check_restrictions(asin, seller_id, marketplace=marketplace)
+                _grob = None
+                if buy_box is not None and breakdown is not None:
+                    _grob = round(buy_box / (1 + mwst_rate)
+                                  - float(breakdown.get('total_all_in', breakdown.get('total', 0.0)) or 0.0)
+                                  - res.ek_netto, 2)
+                _hint = gating.lookup(asin, res.brand, _grob) if gating is not None else None
+                if _hint is None:
+                    selling_allowed = check_restrictions(asin, seller_id, marketplace=marketplace)
+                    if gating is not None and selling_allowed is not None:
+                        gating.record(asin, res.brand, selling_allowed)
+                else:
+                    selling_allowed = bool(_hint)
+                    res.errors.append("gating: aus Marken-Ergebnis uebernommen (nicht einzeln geprueft)")
 
             # Granulare Gebuehrer-Aufschluesselung (ohne details/error-Rohdaten).
             _fee_bd = (

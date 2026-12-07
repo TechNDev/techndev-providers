@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-amazon_sp  _rate.py  v1.1.0
+amazon_sp  _rate.py  v1.2.0
 =============================
 Rate-Limiter und Retry-Decorator fuer Amazon SP-API-Aufrufe.
 Intern — nicht direkt importieren; oeffentliche Exporte via amazon_sp/__init__.py.
@@ -12,6 +12,11 @@ Rate-Limits Amazon SP-API (konservative Werte fuer DE):
 
 CHANGELOG
 ---------
+v1.2.0  (2026-12-05)
+  - competitive_limiter (getCompetitivePricing) + fees_batch_limiter
+    (getMyFeesEstimates): eigene Limiter je Operation. Amazon fuehrt je Operation
+    ein eigenes Kontingent (je 0,5 req/s); ueber den gemeinsamen 2,2-s-Pricing-
+    Limiter blockierten sich Preis- und Gebuehren-Sammelabrufe gegenseitig.
 v1.1.0  (2026-12-04)
   - restrictions_limiter: eigener Limiter fuer getListingsRestrictions (5 req/s),
     vorher teilte die Pruefung den 2,2-s-Pricing-Limiter (Engpass in Massenlaeufen).
@@ -71,3 +76,7 @@ restrictions_limiter = RateLimiter(min_interval_s=0.25)
 # (Burst 1) -> 1 Batch-Call/10 s. Pro Call aber bis 20 ASINs => ~2 ASIN/s
 # (4x Durchsatz + ~20x weniger HTTP-Calls vs. Einzel-getItemOffers).
 pricing_batch_limiter = RateLimiter(min_interval_s=10.0)
+# getCompetitivePricing (20 ASINs/Call) und getMyFeesEstimates (20/Call): je 0,5 req/s,
+# Burst 1, je eigenes Kontingent -> eigene Limiter, damit sie parallel laufen koennen.
+competitive_limiter   = RateLimiter(min_interval_s=2.1)
+fees_batch_limiter    = RateLimiter(min_interval_s=2.1)

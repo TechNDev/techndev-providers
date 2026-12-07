@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """
-amazon_sp  fees.py  v1.7.0
+amazon_sp  fees.py  v1.8.0
 ============================
 FBA-Gebuehrenschaetzung via Product Fees API.
 Extrahiert aus amz-einkauf data_collector._add_fees.
 
 CHANGELOG
 ---------
+v1.8.0  (2026-12-05)
+  - estimate_fees_batch nutzt den eigenen fees_batch_limiter (getMyFeesEstimates
+    hat ein eigenes Kontingent) statt des gemeinsamen Pricing-Limiters.
 v1.7.0  (2026-05-30)
   - credentials-Parameter optional (Default None): Auto-Load via _credentials.py.
 
@@ -52,11 +55,11 @@ from typing import Optional
 
 from sp_api.api import ProductFees
 
-from ._rate import _retry, pricing_limiter
+from ._rate import _retry, pricing_limiter, fees_batch_limiter
 from ._credentials import get_credentials
 from ._helpers import get_marketplace, get_marketplace_id
 
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 
 # ── Thread-lokaler Fehlerspeicher ─────────────────────────────────────────────
 # get_last_fee_error() gibt den Fehler des letzten gescheiterten Aufrufs zurueck.
@@ -375,7 +378,7 @@ def estimate_fees_batch(
         results = []
         for attempt in range(3):
             try:
-                pricing_limiter.wait()
+                fees_batch_limiter.wait()
                 api  = ProductFees(credentials=credentials, marketplace=mktpl)
                 resp = api.get_my_fees_estimates(reqs)
                 results = resp.payload or []

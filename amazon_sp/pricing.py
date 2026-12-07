@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-amazon_sp  pricing.py  v1.3.1
+amazon_sp  pricing.py  v1.4.0
 ================================
 Angebote, Buy-Box-Preis und Wettbewerbspreise via ProductsV0 API.
 
@@ -10,6 +10,13 @@ Merges beider bisheriger Implementierungen:
 
 CHANGELOG
 ---------
+v1.4.0  (2026-12-05)
+  - get_competitive_prices(asins): oeffentlicher Sammelabruf Buy-Box-Preis (Neu)
+    ueber getCompetitivePricing, 20 ASINs/Call, eigener Limiter (0,5 req/s) ->
+    ~10 ASIN/s statt ~2 ASIN/s bei getItemOffersBatch. Fuer Vorfilter in
+    Massenlaeufen (nur Kandidaten bekommen danach die volle Angebotsliste).
+  - Competitive-Abruf mit 429-Wiederholung (vorher ging ein gedrosselter Chunk
+    still verloren).
 v1.3.1  (2026-06-07)
   - lowest_new_price: Minimum ueber ALLE "New"-LowestPrices (FBA+FBM) statt des
     ersten Eintrags (break) — der erste war oft der teurere FBA-Preis. Zusaetzlich
@@ -46,11 +53,11 @@ from typing import Optional
 
 from sp_api.api import ProductsV0
 
-from ._rate import _retry, pricing_limiter, pricing_batch_limiter
+from ._rate import _retry, pricing_limiter, pricing_batch_limiter, competitive_limiter
 from ._credentials import get_credentials
 from ._helpers import get_marketplace, get_marketplace_id, get_amazon_seller_id
 
-__version__ = "1.3.1"
+__version__ = "1.4.0"
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -314,6 +321,19 @@ def get_offers_batch(
     return results
 
 
+def get_competitive_prices(
+    asins: list[str],
+    credentials: Optional[dict] = None,
+    marketplace: str = 'DE',
+) -> dict[str, Optional[float]]:
+    """Buy-Box-Preis (Neu, CompetitivePriceId 1, ListingPrice ohne Versand) fuer
+    viele ASINs, 20/Call. {asin: preis}; ASINs ohne Buy Box oder mit Fehler fehlen.
+    Schnell, aber ohne Anbieterliste — als Vorfilter gedacht."""
+    credentials = get_credentials(credentials)
+    return _get_competitive_prices(asins, credentials, get_marketplace(marketplace),
+                                   get_marketplace_id(marketplace))
+
+
 def get_item_price(
     asin: str,
     credentials: Optional[dict] = None,
@@ -355,15 +375,17 @@ def _get_competitive_prices(
     """
     out: dict[str, Optional[float]] = {}
     uniq = list(dict.fromkeys(a for a in asins if a))
+
+    @_retry
+    def _call(api, chunk):
+        competitive_limiter.wait()
+        return api.get_competitive_pricing_for_asins(asin_list=list(chunk), MarketplaceId=mktpl_id)
+
     for start in range(0, len(uniq), 20):
         chunk = uniq[start:start + 20]
         try:
-            pricing_limiter.wait()
             api  = ProductsV0(credentials=credentials, marketplace=mktpl)
-            resp = api.get_competitive_pricing_for_asins(
-                asin_list=list(chunk),
-                MarketplaceId=mktpl_id,
-            )
+            resp = _call(api, chunk)
             for entry in (resp.payload or []):
                 a = (entry.get('ASIN')
                      or entry.get('Product', {}).get('Identifiers', {})
