@@ -112,3 +112,22 @@ def test_search_by_asin_keeps_ean(monkeypatch):
     monkeypatch.setattr(cat.catalog_limiter, "wait", lambda: None)
     r = cat.search_by_asin("B08G4KJGG3")
     assert r.asin == "B08G4KJGG3" and r.ean == "5702016913767"
+
+
+def test_sicherheit_und_produkttyp():
+    from amazon_sp.catalog import _parse_item
+    mk = 'A1PA6795UKMFR9'
+    item = {'asin': 'B00X', 'productTypes': [{'marketplaceId': mk, 'productType': 'RADIO'}],
+            'attributes': {
+                'supplier_declared_dg_hz_regulation': [{'value': 'not_applicable'}],
+                'hazmat': [{'aspect': 'united_nations_regulatory_id', 'value': 'UN9998'},
+                           {'aspect': 'proper_shipping_name', 'value': 'Batteries, dry'}],
+                'batteries_required': [{'value': True}],
+                'lithium_battery': [{'energy_content': [{'unit': 'watt_hours', 'value': 3.9}],
+                                     'packaging': [{'value': 'batteries_contained_in_equipment'}]}]}}
+    r = _parse_item(item, '', mk)
+    assert r.product_type == 'RADIO'
+    s = r.sicherheit
+    assert s['dg_hz'] == ['not_applicable'] and s['un'] == 'UN9998'
+    assert s['batterien_noetig'] is True and s['batterien_dabei'] is None
+    assert s['lithium'] == {'wh': 3.9, 'verpackung': 'batteries_contained_in_equipment'}
