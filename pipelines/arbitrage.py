@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-pipelines.arbitrage  v0.12.1
+pipelines.arbitrage  v0.15.0
 ============================
 Gemeinsamer Arbitrage-Flow: EAN/ASIN + Einkaufspreis → Amazon-Angebot (SP-API) +
 eBay-Markt → Profitabilitaet je Plattform (reseller_profitability).
@@ -32,6 +32,9 @@ Import-Pattern (Consumer mit Git-Submodul providers/ + profitability/):
 
 CHANGELOG
 ---------
+v0.15.0  (2026-12-07)
+  - ArbitrageResult.product_type + sicherheit aus dem Katalog (catalog 1.7.0), damit
+    product-catalog Gefahrgut/Akku/schmelzbar je Artikel speichern kann.
 v0.14.0  (2026-12-05)
   - prefetched_fees[asin] = {'fehler': status, 'price': p}: hat der Gebuehren-
     Sammelabruf fuer genau diesen Preis abgelehnt, entfallen die beiden Einzel-
@@ -177,7 +180,7 @@ try:
 except Exception:                                                            # noqa: BLE001
     _calc_shipping = None
 
-__version__ = "0.14.0"
+__version__ = "0.15.0"
 
 
 def _ebay_shipping_for(res, fallback: float) -> float:
@@ -246,6 +249,8 @@ class ArbitrageResult:
     width_cm:      float = 0.0
     parent_asins:  list[str] = field(default_factory=list)
     child_asins:   list[str] = field(default_factory=list)
+    product_type:  str = ''
+    sicherheit:    dict = field(default_factory=dict)
     ek_netto:      float = 0.0
     amazon_offer:  Optional[dict] = None
     ebay_snapshot: Optional[dict] = None
@@ -362,6 +367,8 @@ def evaluate_arbitrage(
         res.width_cm     = cat.width_cm
         res.parent_asins = cat.parent_asins
         res.child_asins  = cat.child_asins
+        res.product_type = getattr(cat, 'product_type', '') or ''
+        res.sicherheit   = getattr(cat, 'sicherheit', None) or {}
         bsr          = cat.bsr
         rating       = cat.rating
         review_count = cat.review_count

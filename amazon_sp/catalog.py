@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-amazon_sp  catalog.py  v1.5.0
+amazon_sp  catalog.py  v1.7.0
 ================================
 EAN / ASIN -> Produktdaten via Amazon CatalogItems API v2022-04-01.
 
@@ -15,6 +15,12 @@ Amazon indiziert Bundles/Multipacks je nach Produkt nur unter einem dieser Typen
 
 CHANGELOG
 ---------
+v1.7.0  (2026-12-07)
+  - CatalogResult.product_type (includedData 'productTypes') + sicherheit (dict):
+    Gefahrgut (supplier_declared_dg_hz_regulation, hazmat-UN-Nummer), Batterien
+    (batteries_required/included, lithium_battery mit Wh), Fluessigkeit. Grundlage
+    fuer die Hinweise Gefahrgut/Akku/schmelzbar in product-catalog detail().
+
 v1.6.0  (2026-12-04)
   - search_by_eans(not_found=set): fuellt die EANs, die nach EAN/GTIN/UPC
     sicher NICHT im Katalog sind (alle Abfragen ohne Fehler). Aufrufer koennen
@@ -71,7 +77,7 @@ from ._helpers import (
     collect_amazon_images, _to_cm, _to_kg,
 )
 
-__version__ = "1.6.0"
+__version__ = "1.7.0"
 
 # Attribute-Labels fuer Features (SP-API-Key -> Deutsch)
 _ATTR_LABELS: dict[str, str] = {
@@ -87,7 +93,7 @@ _ATTR_LABELS: dict[str, str] = {
 _INCLUDED_ALL = [
     'summaries', 'images', 'attributes',
     'classifications', 'identifiers', 'dimensions', 'salesRanks',
-    'relationships',
+    'relationships', 'productTypes',
 ]
 
 
@@ -156,6 +162,10 @@ class CatalogResult:
     # ── Variations (Parent/Child-ASINs) ───────────────────────────────────────
     parent_asins: list[str] = field(default_factory=list)
     child_asins:  list[str] = field(default_factory=list)
+
+    # ── Produkttyp + Sicherheit (v1.7.0) ─────────────────────────────────────
+    product_type: str = ''
+    sicherheit:   dict = field(default_factory=dict)
 
     # ── Fehler ───────────────────────────────────────────────────────────────
     error: Optional[str] = None
@@ -612,6 +622,11 @@ def _parse_item(item: dict, ean: str, mktpl_id: str) -> CatalogResult:
     # ── Variations (Parent/Child) ─────────────────────────────────────────────
     parent_asins, child_asins = _parse_relationships(item.get('relationships') or [], mktpl_id)
 
+    # ── Produkttyp + Sicherheit ──────────────────────────────────────────────
+    pts = item.get('productTypes') or []
+    pt = next((x for x in pts if isinstance(x, dict) and x.get('marketplaceId') == mktpl_id), None)         or (pts[0] if pts and isinstance(pts[0], dict) else {})
+    product_type = str(pt.get('productType') or '')
+
     return CatalogResult(
         ean=ean,
         asin=asin,
@@ -640,8 +655,50 @@ def _parse_item(item: dict, ean: str, mktpl_id: str) -> CatalogResult:
         review_count=review_count,
         parent_asins=parent_asins,
         child_asins=child_asins,
+        product_type=product_type,
+        sicherheit=_parse_sicherheit(attrs),
         error=None,
     )
+
+
+def _parse_sicherheit(attrs: dict) -> dict:
+    """Gefahrgut-/Batterie-Angaben aus den Katalog-Attributen. Nur was Amazon liefert,
+    fehlende Angaben bleiben None (unbekannt, nicht 'nein').
+    dg_hz: supplier_declared_dg_hz_regulation ('not_applicable' = kein Gefahrgut;
+    ghs/storage/transportation/waste/other = Gefahrgut-Pruefung bei FBA).
+    un: UN-Nummer aus hazmat (UN9998 = Amazon-Kennung fuer nicht reguliert)."""
+    def erster(key: str):
+        lst = attrs.get(key) or []
+        return lst[0].get('value') if lst and isinstance(lst[0], dict) else None
+
+    dg = [str(x.get('value')) for x in attrs.get('supplier_declared_dg_hz_regulation') or []
+          if isinstance(x, dict) and x.get('value')]
+    un = name = None
+    for x in attrs.get('hazmat') or []:
+        if not isinstance(x, dict):
+            continue
+        if x.get('aspect') == 'united_nations_regulatory_id':
+            un = str(x.get('value') or '') or None
+        elif x.get('aspect') == 'proper_shipping_name':
+            name = str(x.get('value') or '') or None
+    lith = None
+    for x in attrs.get('lithium_battery') or []:
+        if isinstance(x, dict):
+            wh = (x.get('energy_content') or [{}])[0].get('value')
+            pack = (x.get('packaging') or [{}])[0].get('value')
+            lith = {'wh': wh, 'verpackung': pack}
+            break
+
+    def janein(key: str):
+        v = erster(key)
+        return v if isinstance(v, bool) else None
+
+    return {'dg_hz': dg or None, 'un': un, 'versandname': name,
+            'batterien_noetig': janein('batteries_required'),
+            'batterien_dabei': janein('batteries_included'),
+            'akku_dabei': janein('includes_rechargable_battery'),
+            'lithium': lith,
+            'fluessig': janein('contains_liquid_contents')}
 
 
 def _parse_summaries(summaries: list, mktpl_id: str) -> tuple[str, str]:

@@ -5,8 +5,13 @@ Regressionstest zu pipelines.arbitrage v0.12.1 — vorher blieb res.ean leer, ob
 search_by_asin() die EAN aus den identifiers liefert (MarginPilot-Erweiterung auf einer
 Amazon-Seite zeigte „EAN –“, Lieferanten-/idealo-Abgleich lief ins Leere). Kein Netzwerk.
 """
-import pipelines.arbitrage as arb
-from amazon_sp.catalog import CatalogResult
+import pytest
+
+# pipelines.arbitrage braucht reseller_profitability (Schwester-Repo, privat, nicht in der CI)
+pytest.importorskip("reseller_profitability", reason="reseller_profitability nicht installiert (Schwester-Repo)")
+
+import pipelines.arbitrage as arb  # noqa: E402
+from amazon_sp.catalog import CatalogResult  # noqa: E402
 
 
 def _ohne_markt(monkeypatch, katalog):
