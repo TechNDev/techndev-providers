@@ -11,6 +11,8 @@ Wird als **Git Submodul** unter `providers/` in EAN2JTL und amz-einkauf eingebun
 | `icecat` | ✅ v1.0.0 | Icecat REST API — Produktdaten, Bilder, Features |
 | `brickmerge` | ✅ v1.0.0 | brickmerge.de — SQLite-Cache, EOL-Listen (5 Jahre), Live-Preise + Händleranzahl |
 | `ebay` | ✅ v1.0.0 | eBay Browse API + Marketplace Insights — Marktpreise, Sell-Through-Rate |
+| `cubegolem` | ✅ v1.0.0 | CubeGolem B2B-Shop — EK-Preise netto, Session-Cookie nötig |
+| `gsheets` | ✅ v1.0.0 | Google Sheets lesen und schreiben (REST v4, ohne Google-SDK) |
 
 ## Abhängigkeiten
 
@@ -254,6 +256,33 @@ ebay_client_secret # Cert-ID (Client-Secret)
 Marketplace Insights (verkaufte Angebote) benoetigt zusaetzlich eine
 **Business Policy Approval** von eBay fuer den Scope `buy.marketplace.insights`.
 Browse API (aktive Angebote) ist mit dem Basis-Scope verfuegbar.
+
+## cubegolem — Kurzreferenz
+
+```python
+from cubegolem import CubeGolemProvider, CubeGolemCache
+# B2B-Haendlershop (PrestaShop), EK-Preise NETTO — nur eingeloggt sichtbar
+# session_cookie Pflicht (aus Browser exportieren). list_sections()/get_section()
+# Enumeration via /category/<sub>?section=<slug>; Product hat ean+sku fuer Matching
+# CLI: python -m cubegolem.cli --list | <section-slug> | --all
+```
+
+## gsheets — Kurzreferenz
+
+```python
+from gsheets import GSheetsClient
+# Zentraler Google-Sheets-Connector, bidirektional (Export + Import)
+# urllib + Sheets REST v4, KEINE Google-SDK. OAuth reuse aus combo-shorts-video
+# (client_secret*.json + youtube-token.json, spreadsheets-Scope)
+gs = GSheetsClient("<spreadsheetId>")
+gs.write_table("Tab", rows)      # EXPORT (list[dict])
+rows = gs.read_table("Tab")      # IMPORT -> list[dict]
+# CLI (auch fuer Node via Subprozess): python -m gsheets.cli export|import|tabs
+# Helfer: rows_to_sheet.py (JSON->Tab), deals_to_sheet.py (Watcher-JSON->Deal-Log)
+# Einsatzpunkte: product-catalog (gsheet-Quelle + sheet-batch), midas-bot
+#   (ean2jtl --gsheet), Watcher (deals_to_sheet), MarginPilot („↑ Sheet"),
+#   lego-catalog (lego_sheet.py EOL/Ausschluss), amz-payment-reports (reports_to_sheet.py)
+```
 
 ## Submodul aktualisieren
 
