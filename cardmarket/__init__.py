@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-cardmarket  v1.5.0
+cardmarket  v1.8.0
 ====================
 Provider fuer die Cardmarket-(MKM-)API — Sealed-TCG-Arbitrage (Cardmarket → Amazon).
 
@@ -29,6 +29,11 @@ Oeffentliche API:
 
 CHANGELOG
 ---------
+v1.8.0  (2026-12-12)
+  - Wartungssperre: nach HTTP 503 senden alle Prozesse auf dem Rechner eine Weile nichts mehr
+    (Wartung 30 min, sonstiger Ausfall 2 min) → CardmarketWartung, wartung_bis(), wartung_stand().
+v1.7.1  (2026-11-27)
+  - stock_file_raw(): HTTP 5xx (z. B. 524) → bis zu 2 Wiederholungen (60/180 s).
 v1.7.0  (2026-11-18)
   - GET /stock/file prozessuebergreifend nur ein Abruf zugleich (stock_file_sperre,
     Dateisperre im Temp-Ordner); HTTP 429 → bis zu 3 Wiederholungen (nicht bei vollem
@@ -63,8 +68,8 @@ v1.0.0  (2026-06-12)
 """
 from __future__ import annotations
 
-from .client import (CardmarketClient, limit_stand, load_config, stock_file_sperre,  # noqa: F401
+from .client import (CardmarketClient, CardmarketWartung, wartung_bis, wartung_stand, limit_stand, load_config, stock_file_sperre,  # noqa: F401
                      stock_zeile_als_artikel)
 
-__version__ = "1.7.0"
-__all__ = ["CardmarketClient", "limit_stand", "load_config", "stock_file_sperre", "stock_zeile_als_artikel"]
+__version__ = "1.8.0"
+__all__ = ["CardmarketClient", "CardmarketWartung", "wartung_bis", "wartung_stand", "limit_stand", "load_config", "stock_file_sperre", "stock_zeile_als_artikel"]

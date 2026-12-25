@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
 """
-cardmarket  client.py  v1.7.0
+cardmarket  client.py  v1.8.0
 ===============================
 MKM-API-Client: OAuth1.0a (HMAC-SHA1, Dedicated-App), urllib, kein SDK.
 
 CHANGELOG:
+  1.8.0  Wartungssperre: antwortet Cardmarket mit HTTP 503, merkt sich der Client
+         das prozessuebergreifend (Datei im Temp-Ordner) und schickt eine Weile KEINE Anfrage mehr:
+         {"reason": "Maintenance is active, try again later"} → WARTUNG_PAUSE_S (30 min), jedes andere 503
+         (Cloudflare „No server is available to handle this request“) → AUSFALL_PAUSE_S (2 min). Statt dessen
+         wirft der Client sofort CardmarketWartung (Unterklasse von RuntimeError). Danach geht genau
+         eine Probeanfrage raus; ist die Wartung noch aktiv, beginnt die naechste Pause. Vorher haemmerten
+         Versand-Meldung, Preisbot & Co. waehrend der Wartung im Takt gegen die API (12.12.).
+  1.7.1  stock_file_raw: HTTP 5xx (z. B. 524 = Cloudflare-Zeitueberschreitung, Schattennacht 27.11.
+         abgebrochen) → bis zu 2 Wiederholungen nach 60/180 s. Reiner Lesezugriff, daher sicher.
   1.7.0  GET /stock/file prozessuebergreifend nur EIN Abruf zugleich (Dateisperre im Temp-Ordner):
          Cardmarket antwortet sonst mit HTTP 429, wenn zwei Programme gleichzeitig den Bestand
          holen (Inventar + Preisbot + Nachtlauf). HTTP 429 → bis zu 3 Wiederholungen (10/30/60 s),
@@ -71,6 +80,7 @@ import io
 import json
 import contextlib
 import os
+import re
 import tempfile
 import time
 import urllib.error
@@ -79,7 +89,7 @@ import urllib.request
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 
 _BASE = "https://apiv2.cardmarket.com/ws/v2.0/output.json"
 _REQUIRED = ("app_token", "app_secret", "access_token", "access_secret")
@@ -97,6 +107,11 @@ ARTICLES_PAGE = 100                                        # MKM: max. 100 Angeb
 STOCK_FILE_SPERRE = Path(tempfile.gettempdir()) / "techndev_cardmarket_stock_file.lock"
 STOCK_FILE_WARTEN_S = 900                                  # so lange auf einen laufenden Abruf warten
 STOCK_FILE_429_PAUSEN = (10, 30, 60)                       # Wiederholungen nach HTTP 429 (Sekunden)
+STOCK_FILE_5XX_PAUSEN = (60, 180)                          # Wiederholungen nach HTTP 5xx (nur lesend, daher sicher)
+# Wartung/Ausfall (HTTP 503): fuer alle Prozesse auf diesem Rechner Anfragen aussetzen.
+WARTUNG_DATEI = Path(tempfile.gettempdir()) / "techndev_cardmarket_wartung.json"
+WARTUNG_PAUSE_S = 1800                                     # 503 {"reason": "Maintenance is active, try again later"}
+AUSFALL_PAUSE_S = 120                                      # anderes 503, z. B. Cloudflare „No server is available“
 MASSEN_AB = 50                                             # stock_articles: ab so vielen IDs ein /stock/file
 
 STOCK_CHUNK = 100                                          # MKM: max. 100 Artikel je Request
@@ -147,6 +162,55 @@ def _enc(s) -> str:
 
 
 # ── Client ────────────────────────────────────────────────────────────────────
+
+class CardmarketWartung(RuntimeError):
+    """Cardmarket ist in Wartung; die Anfrage wurde nicht (mehr) gesendet."""
+
+
+def ist_wartung(text: str) -> bool:
+    """Cardmarkets eigene Wartungsantwort: {"reason": "Maintenance is active, try again later"}."""
+    try:
+        grund = str((json.loads(text) or {}).get("reason") or "")
+    except (ValueError, AttributeError):
+        grund = text
+    return "maintenance is active" in grund.lower()
+
+
+def _wartung_stand() -> dict | None:
+    try:
+        d = json.loads(WARTUNG_DATEI.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) and float(d.get("bis") or 0) > time.time() else None
+
+
+def wartung_stand() -> dict | None:
+    """Laufende Sperre fuer Anzeigen: {bis (epoch), art ("wartung"|"ausfall"), grund}, sonst None."""
+    d = _wartung_stand()
+    return {"bis": float(d["bis"]), "art": d.get("art") or "wartung", "grund": d.get("grund") or ""} if d else None
+
+
+def wartung_bis() -> float | None:
+    """Epoch-Zeit, bis zu der wegen Wartung/Ausfall nichts gesendet wird, sonst None."""
+    d = _wartung_stand()
+    return float(d["bis"]) if d else None
+
+
+def _wartung_merken(wartung: bool, grund: str) -> float:
+    bis = time.time() + (WARTUNG_PAUSE_S if wartung else AUSFALL_PAUSE_S)
+    try:
+        WARTUNG_DATEI.write_text(json.dumps({"bis": bis, "art": "wartung" if wartung else "ausfall",
+                                             "grund": grund[:160]}), encoding="utf-8")
+    except OSError:
+        pass
+    return bis
+
+
+def _wartung_fehler(method: str, path: str, bis: float, wartung: bool) -> CardmarketWartung:
+    was = "Cardmarket-Wartung (Maintenance is active)" if wartung else "Cardmarket nicht erreichbar (HTTP 503)"
+    return CardmarketWartung(f"MKM {method} {path} -> {was}, naechster Versuch ab "
+                             f"{time.strftime('%H:%M', time.localtime(bis))} Uhr")
+
 
 # ── API-Tageslimit ──────────────────────────────────────────────────────────
 # Cardmarket zählt alle Requests der App je Kalendertag (Reset Mitternacht MEZ) und meldet den
@@ -257,6 +321,9 @@ class CardmarketClient:
         return "OAuth " + ", ".join(parts)
 
     def _send(self, method: str, path: str, body: str | None = None, timeout: int = 180):
+        stand = _wartung_stand()
+        if stand:                                          # Wartung/Ausfall: gar nicht erst senden
+            raise _wartung_fehler(method, path, float(stand["bis"]), stand.get("art") != "ausfall")
         url = _BASE + path
         headers = {"Authorization": self._auth_header(method, url)}
         data = None
@@ -278,6 +345,9 @@ class CardmarketClient:
                     return 206, json.loads(text)
                 except Exception:                          # noqa: BLE001
                     pass
+            if e.code == 503:                              # Wartung oder „No server is available“
+                w = ist_wartung(text)
+                raise _wartung_fehler(method, path, _wartung_merken(w, text), w) from e
             raise RuntimeError(f"MKM {method} {path} -> HTTP {e.code}: {text[:160]}") from e
 
     def _get(self, path: str, timeout: int = 180):
@@ -347,14 +417,22 @@ class CardmarketClient:
         Tageslimit ist voll. Leerer Bestand → b''."""
         path = f"/stock/file?idGame={int(id_game)}" + ("&isSealed=true" if sealed else "")
         with stock_file_sperre(warten_s):
-            for pause in (*STOCK_FILE_429_PAUSEN, None):
+            p429, p5xx = list(STOCK_FILE_429_PAUSEN), list(STOCK_FILE_5XX_PAUSEN)
+            while True:
                 try:
                     payload = self._get(path)[1] or {}
                     break
+                except CardmarketWartung:
+                    raise
                 except RuntimeError as e:
-                    if pause is None or "HTTP 429" not in str(e) or _tageslimit_voll():
+                    m = re.search(r"HTTP (\d{3})", str(e))
+                    code = int(m.group(1)) if m else 0
+                    if code == 429 and p429 and not _tageslimit_voll():
+                        time.sleep(p429.pop(0))
+                    elif 500 <= code < 600 and p5xx:          # z. B. 524 = Cloudflare-Zeitueberschreitung (27.11.)
+                        time.sleep(p5xx.pop(0))
+                    else:
                         raise
-                    time.sleep(pause)
         raw = payload.get("stock")
         return gzip.decompress(base64.b64decode(raw)) if raw else b""
 
